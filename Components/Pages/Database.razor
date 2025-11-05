@@ -1,0 +1,104 @@
+﻿@page "/database"
+
+@using Microsoft.EntityFrameworkCore
+@using TestApp.Services;
+@using TestApp.Models
+@inject UserService UserService
+@inject IConfiguration Configuration
+
+<h3>Operacje na Zaszyfrowanych Danych (Envelope Encryption)</h3>
+
+<p>Używany klucz KEK: <code>@Configuration["KmsSettings:KekKeyName"]</code></p>
+<button class="btn btn-primary" @onclick="HandleAddUser">Dodaj Zaszyfrowanego Użytkownika</button>
+<hr />
+
+
+@if (DecryptedUsers == null)
+{
+    <p><em>Ładowanie...</em></p>
+}
+else if (DecryptedUsers.Count == 0)
+{
+    <p><em>Lista użytkowników jest pusta.</em></p>
+}
+else
+{
+    <table class="table">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Imię</th>
+                <th>Telefon (Jawny)</th>
+                <th>E-mail (Jawny)</th>
+                <th>DEK (Zaszyfrowany w bazie)</th>
+            </tr>
+        </thead>
+        <tbody>
+
+            @foreach (var result in DecryptedUsers)
+            {
+                <tr>
+                    <td>@result.User.Id</td>
+                    <td>@result.User.FirstName</td>
+                    <td style="color: green; font-weight: bold;">@result.DecryptedPhone</td>
+
+                    <td style="color: blue;">
+                        @(result.DecryptedEmail ?? "Brak zgody/danych")
+                    </td>
+
+                    @* Wyświetlamy tylko fragment zaszyfrowanego DEK, który jest w bazie *@
+                    <td>@result.User.EncryptedDek.Substring(0, Math.Min(30, result.User.EncryptedDek.Length))...</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+
+@code {
+    // POPRAWKA: Typ listy MUSI mieć 3 elementy
+    private List<(User User, string DecryptedPhone, string? DecryptedEmail)>? DecryptedUsers;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUsersAndDecrypt();
+    }
+
+    private async Task HandleAddUser()
+    {
+        // Wywołanie UserService.AddUserAsync z danymi dla E-maila i zgodą na TRUE
+        await UserService.AddUserAsync(
+            "User_" + System.DateTime.Now.Second.ToString(),
+            "LastName",
+            "1234567890", // Telefon
+            "test_email_" + System.DateTime.Now.Second.ToString() + "@example.com", // E-mail
+            true // Zgoda na E-mail: TRUE
+        );
+
+        // Po zapisie, odświeżamy całą listę
+        await LoadUsersAndDecrypt();
+    }
+
+    private async Task LoadUsersAndDecrypt()
+    {
+        // Ustawienie na null, aby wyświetlić komunikat "Ładowanie..."
+        DecryptedUsers = null;
+        StateHasChanged();
+
+        // POPRAWKA: Utworzenie listy z nowym typem krotki (3 elementy)
+        DecryptedUsers = new List<(User User, string DecryptedPhone, string? DecryptedEmail)>();
+
+        var allUsers = await UserService.GetAllUsersAsync();
+        foreach (var user in allUsers)
+        {
+            // Ta metoda teraz zwraca 3 elementy: User, DecryptedPhone, DecryptedEmail
+            var decrypted = await UserService.GetUserDecrypyedAsync(user.Id);
+            if (decrypted.HasValue)
+            {
+                DecryptedUsers.Add(decrypted.Value);
+            }
+        }
+        // Wymuszenie odświeżenia UI
+        StateHasChanged();
+    }
+}
